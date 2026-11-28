@@ -11,12 +11,20 @@ static void byd_rx_hook(const CANPacket_t *msg) {
       update_sample(&angle_meas, angle_meas_new);
     }
 
-    // Vehicle speed: 0.1 kph/LSB
+    // Vehicle speed: 0.1 kph/LSB original was if (msg->addr == 0x1F0U) {
+ // int speed = (msg->data[1] << 8) | msg->data[0];  // WHEELSPEED_CLEAN
+ // vehicle_moving = speed > 0;
+  //UPDATE_VEHICLE_SPEED(speed * 0.1 * KPH_TO_MS);
     if (msg->addr == 0x1F0U) {
-      int speed = (msg->data[1] << 8) | msg->data[0];  // WHEELSPEED_CLEAN
-      vehicle_moving = speed > 0;
-      UPDATE_VEHICLE_SPEED(speed * 0.1 * KPH_TO_MS);
+      // FL = bits 0..11
+      int fl = msg->data[0] | ((msg->data[1] & 0x0FU) << 8);
+      // RL = bits 28..39
+      int rl = (msg->data[3] >> 4) | (msg->data[4] << 4);
+      float speed_kph = ((float)(fl + rl) / 2.0f) * 0.075f;
+      vehicle_moving = speed_kph > 0.1f;
+      UPDATE_VEHICLE_SPEED(speed_kph * KPH_TO_MS);
     }
+
 
     // Gas and brake pressed
     if (msg->addr == 0x242U) {
@@ -46,9 +54,9 @@ static bool byd_tx_hook(const CANPacket_t *msg) {
 
   // NOTE: based off BYD_ATTO_3 to match openpilot
   const AngleSteeringParams BYD_STEERING_PARAMS = {
-    .slip_factor = -0.0006166479109059387,  // calc_slip_factor(VM)
-    .steer_ratio = 14.8,
-    .wheelbase = 2.72,
+    .slip_factor = -0.0005145037471967638,  // calc_slip_factor(VM)
+    .steer_ratio = 17.0,
+    .wheelbase = 3.26,
   };
 
   bool tx = true;
