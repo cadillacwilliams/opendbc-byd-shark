@@ -8,6 +8,9 @@ from opendbc.car.interfaces import CarStateBase
 
 GearShifter = structs.CarState.GearShifter
 
+# keep "cruise enabled" for this many CarState updates (100 Hz) after ACC_ON_1 drops: 1.5 s
+ACC_HOLD_FRAMES = 150
+
 # BYD gear enum from DRIVE_STATE.GEAR
 GEAR_MAP = {
   1: GearShifter.park,
@@ -21,6 +24,7 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.lkas_hud = {}
+    self.acc_off_frames = ACC_HOLD_FRAMES + 1  # start with no hold active
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -90,7 +94,18 @@ class CarState(CarStateBase):
     # ret.cruiseState.enabled = acc_state in (3, 5)
     # NEW: ACC_CMD.ACC_ON_1 (0x32E bit 9) is the real "ACC engaged" bit on the Shark
     ret.cruiseState.available = True
-    ret.cruiseState.enabled = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
+    # ORIGINAL (ACC_ON_1 drops to 0 for ~0.3-3 s around gas pedal presses, which disengaged openpilot):
+    # ret.cruiseState.enabled = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
+    # NEW: ignore short ACC_ON_1 dropouts (ACC_HOLD_FRAMES, 1.5 s) unless the brake is pressed.
+    # Must match the debounce in safety/modes/byd.h so panda controls_allowed stays in sync.
+    acc_on = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
+    if acc_on:
+      self.acc_off_frames = 0
+    elif ret.brakePressed:
+      self.acc_off_frames = ACC_HOLD_FRAMES + 1  # brake = real cancel, no hold
+    else:
+      self.acc_off_frames = min(self.acc_off_frames + 1, ACC_HOLD_FRAMES + 1)
+    ret.cruiseState.enabled = acc_on or self.acc_off_frames <= ACC_HOLD_FRAMES
     ret.cruiseState.standstill = bool(cp.vl["ACC_CMD"]["STANDSTILL_STATE"])
 
     # forward stock LKAS HUD (comes from the camera on bus 2)

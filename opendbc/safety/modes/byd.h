@@ -2,6 +2,10 @@
 
 #include "opendbc/safety/declarations.h"
 
+// frames (0x32E at 50 Hz) to keep controls allowed after ACC_ON_1 drops: 75 = 1.5 s
+#define BYD_ACC_HOLD_FRAMES 75U
+static uint8_t byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;
+
 static void byd_rx_hook(const CANPacket_t *msg) {
 
   if (msg->bus == 0U) {
@@ -41,9 +45,26 @@ static void byd_rx_hook(const CANPacket_t *msg) {
     // }
 
     // NEW cruise state: ACC_CMD.ACC_ON_1 (0x32E, byte 1 bit 1) on bus 0
+    // ORIGINAL (ACC_ON_1 drops for ~0.3-3 s around gas pedal presses, which dropped controls_allowed):
+    // if (msg->addr == 0x32EU) {
+    //   bool acc_on = ((msg->data[1] >> 1) & 0x1U) != 0U;
+    //   pcm_cruise_check(acc_on);
+    // }
+
+    // NEW: same as above, but ignore short ACC_ON_1 dropouts (BYD_ACC_HOLD_FRAMES at 50 Hz = 1.5 s)
+    // unless the brake is pressed. Must match ACC_HOLD_FRAMES in car/byd/carstate.py.
     if (msg->addr == 0x32EU) {
       bool acc_on = ((msg->data[1] >> 1) & 0x1U) != 0U;
-      pcm_cruise_check(acc_on);
+      if (acc_on) {
+        byd_acc_off_frames = 0U;
+      } else if (brake_pressed) {
+        byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;  // brake = real cancel, no hold
+      } else if (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES) {
+        byd_acc_off_frames++;
+      } else {
+        // hold expired, stay expired
+      }
+      pcm_cruise_check(acc_on || (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES));
     }
   }
 }
@@ -59,7 +80,8 @@ static bool byd_tx_hook(const CANPacket_t *msg) {
   // NOTE: based off BYD_ATTO_3 to match openpilot
   const AngleSteeringParams BYD_STEERING_PARAMS = {
     .slip_factor = -0.0005145037471967638,  // calc_slip_factor(VM)
-    .steer_ratio = 17.0,
+    // ORIGINAL: .steer_ratio = 17.0,
+    .steer_ratio = 21.6,  // matches steerRatio in car/byd/values.py (learned on the Shark)
     .wheelbase = 3.26,
   };
 
@@ -80,6 +102,7 @@ static bool byd_tx_hook(const CANPacket_t *msg) {
 
 static safety_config byd_init(uint16_t param) {
   SAFETY_UNUSED(param);
+  byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;  // no hold active after (re)init
 
   static const CanMsg BYD_TX_MSGS[] = {
     {0x1E2, 0, 8, .check_relay = true},   // STEERING_MODULE_ADAS (lateral steering command)

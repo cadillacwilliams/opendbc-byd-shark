@@ -91,7 +91,9 @@ class CAR(Platforms):
   )
   BYD_SHARK = BydSharkPlatformConfig(
     [BydCarDocs("BYD Shark 2025-26")],
-    CarSpecs(mass=2710., wheelbase=3.26, steerRatio=17.0, centerToFrontRatio=0.50),
+    # ORIGINAL: CarSpecs(mass=2710., wheelbase=3.26, steerRatio=17.0, centerToFrontRatio=0.50),
+    # NEW: steerRatio 21.6 = value openpilot's liveParameters learned on the Shark (21.5-21.8 over 11 min)
+    CarSpecs(mass=2710., wheelbase=3.26, steerRatio=21.6, centerToFrontRatio=0.50),
     wmis={WMI.BYD_AUTO},
     years={ModelYear.S_2025, ModelYear.T_2026},
   )
