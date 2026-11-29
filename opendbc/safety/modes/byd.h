@@ -11,10 +11,7 @@ static void byd_rx_hook(const CANPacket_t *msg) {
       update_sample(&angle_meas, angle_meas_new);
     }
 
-    // Vehicle speed: 0.1 kph/LSB original was if (msg->addr == 0x1F0U) {
- // int speed = (msg->data[1] << 8) | msg->data[0];  // WHEELSPEED_CLEAN
- // vehicle_moving = speed > 0;
-  //UPDATE_VEHICLE_SPEED(speed * 0.1 * KPH_TO_MS);
+    // Vehicle speed from WHEEL_SPEEDS (FL and RL, 12-bit, 0.075 kph/LSB)
     if (msg->addr == 0x1F0U) {
       // FL = bits 0..11
       int fl = msg->data[0] | ((msg->data[1] & 0x0FU) << 8);
@@ -25,16 +22,17 @@ static void byd_rx_hook(const CANPacket_t *msg) {
       UPDATE_VEHICLE_SPEED(speed_kph * KPH_TO_MS);
     }
 
-
-    // Gas and brake pressed
+    // Brake pressed
     if (msg->addr == 0x242U) {
       brake_pressed = (msg->data[4] >> 5) & 0x1U;   // BRAKE_PRESSED
-      gas_pressed = (msg->data[3] & 0x7FU) > 0U;    // RAW_THROTTLE
     }
-  }
 
-  if (msg->bus == 2U) {
-    // Cruise state
+    // Gas pedal
+    if (msg->addr == 0x342U) {
+      gas_pressed = msg->data[0] > 0U;              // GAS_PEDAL
+    }
+
+    // Cruise state (ACC_HUD_ADAS is on bus 0 on the Shark)
     if (msg->addr == 0x32DU) {
       // ACC_STATE: 0=OFF, 2=ACC_ON, 3=ACC_ACTIVE, 5=FORCE_ACCEL, 7=ERROR
       uint8_t acc_state = (msg->data[2] >> 3) & 0x7U;
@@ -85,9 +83,10 @@ static safety_config byd_init(uint16_t param) {
 
   static RxCheck byd_rx_checks[] = {
     {.msg = {{0x11F, 0, 5, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // STEER_MODULE_2 (steering angle)
-    {.msg = {{0x1F0, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // WHEELSPEED_CLEAN (vehicle speed)
-    {.msg = {{0x242, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DRIVE_STATE (gas and brake pressed)
-    {.msg = {{0x32D, 2, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // ACC_HUD_ADAS (cruise state)
+    {.msg = {{0x1F0, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // WHEEL_SPEEDS (vehicle speed)
+    {.msg = {{0x242, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DRIVE_STATE (brake pressed)
+    {.msg = {{0x342, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // PEDAL (gas pressed)
+    {.msg = {{0x32D, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // ACC_HUD_ADAS (cruise state)
   };
 
   return BUILD_SAFETY_CFG(byd_rx_checks, BYD_TX_MSGS);

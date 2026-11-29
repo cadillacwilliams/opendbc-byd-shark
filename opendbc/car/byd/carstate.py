@@ -58,8 +58,7 @@ class CarState(CarStateBase):
     ret.steeringDisengage = abs(ret.steeringTorqueEps) > CCP.STEER_DRIVER_DISENGAGE
 
     # gas / brake
-    ret.gasPressed = cp.vl["DRIVE_STATE"]["RAW_THROTTLE"] > 0
-    # commented out for testing ret.brake = cp.vl["PEDAL"]["BRAKE_PEDAL"]
+    ret.gasPressed = cp.vl["PEDAL"]["GAS_PEDAL"] > 0
     ret.brakePressed = bool(cp.vl["DRIVE_STATE"]["BRAKE_PRESSED"])
 
     # gear
@@ -82,15 +81,15 @@ class CarState(CarStateBase):
     ))
     ret.seatbeltUnlatched = not bool(cp.vl["METER_CLUSTER"]["SEATBELT_DRIVER"])
 
-    # cruise state: ACC messages come from camera bus on Atto 3
+    # cruise state: ACC_HUD_ADAS and ACC_CMD are on bus 0 on the Shark
     # ACC_STATE: 0=OFF, 2=ACC_ON (available), 3=ACC_ACTIVE (enabled), 5=FORCE_ACCEL, 7=ERROR
-    ret.cruiseState.speed = cp_cam.vl["ACC_HUD_ADAS"]["SET_SPEED"] * CV.KPH_TO_MS
-    acc_state = int(cp_cam.vl["ACC_HUD_ADAS"]["ACC_STATE"])
+    ret.cruiseState.speed = cp.vl["ACC_HUD_ADAS"]["SET_SPEED"] * CV.KPH_TO_MS
+    acc_state = int(cp.vl["ACC_HUD_ADAS"]["ACC_STATE"])
     ret.cruiseState.available = acc_state in (2, 3, 5)
     ret.cruiseState.enabled = acc_state in (3, 5)
-    ret.cruiseState.standstill = bool(cp_cam.vl["ACC_CMD"]["STANDSTILL_STATE"])
+    ret.cruiseState.standstill = bool(cp.vl["ACC_CMD"]["STANDSTILL_STATE"])
 
-    # forward stock LKAS HUD
+    # forward stock LKAS HUD (comes from the camera on bus 2)
     self.lkas_hud = copy.copy(cp_cam.vl["LKAS_HUD_ADAS"])
 
     return ret
