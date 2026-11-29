@@ -32,11 +32,17 @@ static void byd_rx_hook(const CANPacket_t *msg) {
       gas_pressed = msg->data[0] > 0U;              // GAS_PEDAL
     }
 
-    // Cruise state (ACC_HUD_ADAS is on bus 0 on the Shark)
-    if (msg->addr == 0x32DU) {
-      // ACC_STATE: 0=OFF, 2=ACC_ON, 3=ACC_ACTIVE, 5=FORCE_ACCEL, 7=ERROR
-      uint8_t acc_state = (msg->data[2] >> 3) & 0x7U;
-      bool acc_on = (acc_state == 3U) || (acc_state == 5U);
+    // ORIGINAL cruise state (ACC_HUD_ADAS.ACC_STATE is stuck at 7 on the Shark, so this never engaged):
+    // if (msg->addr == 0x32DU) {
+    //   // ACC_STATE: 0=OFF, 2=ACC_ON, 3=ACC_ACTIVE, 5=FORCE_ACCEL, 7=ERROR
+    //   uint8_t acc_state = (msg->data[2] >> 3) & 0x7U;
+    //   bool acc_on = (acc_state == 3U) || (acc_state == 5U);
+    //   pcm_cruise_check(acc_on);
+    // }
+
+    // NEW cruise state: ACC_CMD.ACC_ON_1 (0x32E, byte 1 bit 1) on bus 0
+    if (msg->addr == 0x32EU) {
+      bool acc_on = ((msg->data[1] >> 1) & 0x1U) != 0U;
       pcm_cruise_check(acc_on);
     }
   }
@@ -86,7 +92,8 @@ static safety_config byd_init(uint16_t param) {
     {.msg = {{0x1F0, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // WHEEL_SPEEDS (vehicle speed)
     {.msg = {{0x242, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DRIVE_STATE (brake pressed)
     {.msg = {{0x342, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // PEDAL (gas pressed)
-    {.msg = {{0x32D, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // ACC_HUD_ADAS (cruise state)
+    // ORIGINAL: {.msg = {{0x32D, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // ACC_HUD_ADAS (cruise state)
+    {.msg = {{0x32E, 0, 8,  50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // ACC_CMD (cruise state, ACC_ON_1)
   };
 
   return BUILD_SAFETY_CFG(byd_rx_checks, BYD_TX_MSGS);

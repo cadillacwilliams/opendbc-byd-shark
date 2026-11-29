@@ -84,9 +84,13 @@ class CarState(CarStateBase):
     # cruise state: ACC_HUD_ADAS and ACC_CMD are on bus 0 on the Shark
     # ACC_STATE: 0=OFF, 2=ACC_ON (available), 3=ACC_ACTIVE (enabled), 5=FORCE_ACCEL, 7=ERROR
     ret.cruiseState.speed = cp.vl["ACC_HUD_ADAS"]["SET_SPEED"] * CV.KPH_TO_MS
-    acc_state = int(cp.vl["ACC_HUD_ADAS"]["ACC_STATE"])
-    ret.cruiseState.available = acc_state in (2, 3, 5)
-    ret.cruiseState.enabled = acc_state in (3, 5)
+    # ORIGINAL (ACC_STATE in ACC_HUD_ADAS is stuck at 7 on the Shark, so this never engaged):
+    # acc_state = int(cp.vl["ACC_HUD_ADAS"]["ACC_STATE"])
+    # ret.cruiseState.available = acc_state in (2, 3, 5)
+    # ret.cruiseState.enabled = acc_state in (3, 5)
+    # NEW: ACC_CMD.ACC_ON_1 (0x32E bit 9) is the real "ACC engaged" bit on the Shark
+    ret.cruiseState.available = True
+    ret.cruiseState.enabled = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
     ret.cruiseState.standstill = bool(cp.vl["ACC_CMD"]["STANDSTILL_STATE"])
 
     # forward stock LKAS HUD (comes from the camera on bus 2)
