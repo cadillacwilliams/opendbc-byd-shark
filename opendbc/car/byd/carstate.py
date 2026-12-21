@@ -8,8 +8,10 @@ from opendbc.car.interfaces import CarStateBase
 
 GearShifter = structs.CarState.GearShifter
 
-# keep "cruise enabled" for this many CarState updates (100 Hz) after ACC_ON_1 drops: 1.5 s
-ACC_HOLD_FRAMES = 150
+# PREVIOUS (timer on any ACC_ON_1 dropout, replaced by the CMD_REQ_ACTIVE_LOW + gas rule below):
+# ACC_HOLD_FRAMES = 150
+# NEW: after the gas pedal is released, keep "cruise enabled" for this many CarState updates (100 Hz): 1.5 s
+GAS_GRACE_FRAMES = 150
 
 # BYD gear enum from DRIVE_STATE.GEAR
 GEAR_MAP = {
@@ -24,7 +26,9 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.lkas_hud = {}
-    self.acc_off_frames = ACC_HOLD_FRAMES + 1  # start with no hold active
+    # PREVIOUS: self.acc_off_frames = ACC_HOLD_FRAMES + 1
+    self.cruise_engaged = False
+    self.frames_since_gas = GAS_GRACE_FRAMES + 1  # start with no gas grace active
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -96,16 +100,35 @@ class CarState(CarStateBase):
     ret.cruiseState.available = True
     # ORIGINAL (ACC_ON_1 drops to 0 for ~0.3-3 s around gas pedal presses, which disengaged openpilot):
     # ret.cruiseState.enabled = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
-    # NEW: ignore short ACC_ON_1 dropouts (ACC_HOLD_FRAMES, 1.5 s) unless the brake is pressed.
-    # Must match the debounce in safety/modes/byd.h so panda controls_allowed stays in sync.
+    # PREVIOUS: 1.5 s timer on every ACC_ON_1 dropout
+    # acc_on = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
+    # if acc_on:
+    #   self.acc_off_frames = 0
+    # elif ret.brakePressed:
+    #   self.acc_off_frames = ACC_HOLD_FRAMES + 1  # brake = real cancel, no hold
+    # else:
+    #   self.acc_off_frames = min(self.acc_off_frames + 1, ACC_HOLD_FRAMES + 1)
+    # ret.cruiseState.enabled = acc_on or self.acc_off_frames <= ACC_HOLD_FRAMES
+    #
+    # NEW (must match safety/modes/byd.h so panda controls_allowed stays in sync):
+    # 1) cruise is on if ACC_ON_1 is set OR the ACC is still actively commanding (CMD_REQ_ACTIVE_LOW == 0).
+    #    CMD_REQ_ACTIVE_LOW stays 0 while the car brakes for a car ahead (ACC_ON_1 drops then) and was never 0
+    #    while cruise was really off (checked on ~100k samples over 2 routes).
+    # 2) the car turns all ACC bits off while the driver presses the gas, so if we were engaged, stay engaged
+    #    while the gas is pressed and for GAS_GRACE_FRAMES after release.
+    # The brake pedal always cancels immediately.
     acc_on = bool(cp.vl["ACC_CMD"]["ACC_ON_1"])
-    if acc_on:
-      self.acc_off_frames = 0
+    acc_cmd_active = not bool(cp.vl["ACC_CMD"]["CMD_REQ_ACTIVE_LOW"])
+    self.frames_since_gas = 0 if ret.gasPressed else min(self.frames_since_gas + 1, GAS_GRACE_FRAMES + 1)
+    if acc_on or acc_cmd_active:
+      self.cruise_engaged = True
     elif ret.brakePressed:
-      self.acc_off_frames = ACC_HOLD_FRAMES + 1  # brake = real cancel, no hold
+      self.cruise_engaged = False
+    elif ret.gasPressed or self.frames_since_gas <= GAS_GRACE_FRAMES:
+      pass  # driver is overriding with the gas: keep the previous state
     else:
-      self.acc_off_frames = min(self.acc_off_frames + 1, ACC_HOLD_FRAMES + 1)
-    ret.cruiseState.enabled = acc_on or self.acc_off_frames <= ACC_HOLD_FRAMES
+      self.cruise_engaged = False
+    ret.cruiseState.enabled = self.cruise_engaged
     ret.cruiseState.standstill = bool(cp.vl["ACC_CMD"]["STANDSTILL_STATE"])
 
     # forward stock LKAS HUD (comes from the camera on bus 2)

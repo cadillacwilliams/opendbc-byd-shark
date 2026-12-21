@@ -2,9 +2,15 @@
 
 #include "opendbc/safety/declarations.h"
 
-// frames (0x32E at 50 Hz) to keep controls allowed after ACC_ON_1 drops: 75 = 1.5 s
-#define BYD_ACC_HOLD_FRAMES 75U
-static uint8_t byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;
+// PREVIOUS (timer on any ACC_ON_1 dropout, replaced by the CMD_REQ_ACTIVE_LOW + gas rule below):
+// #define BYD_ACC_HOLD_FRAMES 75U
+// static uint8_t byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;
+
+// NEW: frames (0x32E at 50 Hz) to keep controls allowed after the gas pedal is released: 75 = 1.5 s
+// Must match GAS_GRACE_FRAMES in car/byd/carstate.py.
+#define BYD_GAS_GRACE_FRAMES 75U
+static uint8_t byd_frames_since_gas = BYD_GAS_GRACE_FRAMES + 1U;
+static bool byd_cruise_engaged = false;
 
 static void byd_rx_hook(const CANPacket_t *msg) {
 
@@ -51,20 +57,45 @@ static void byd_rx_hook(const CANPacket_t *msg) {
     //   pcm_cruise_check(acc_on);
     // }
 
-    // NEW: same as above, but ignore short ACC_ON_1 dropouts (BYD_ACC_HOLD_FRAMES at 50 Hz = 1.5 s)
-    // unless the brake is pressed. Must match ACC_HOLD_FRAMES in car/byd/carstate.py.
+    // PREVIOUS: 1.5 s timer on every ACC_ON_1 dropout
+    // if (msg->addr == 0x32EU) {
+    //   bool acc_on = ((msg->data[1] >> 1) & 0x1U) != 0U;
+    //   if (acc_on) {
+    //     byd_acc_off_frames = 0U;
+    //   } else if (brake_pressed) {
+    //     byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;  // brake = real cancel, no hold
+    //   } else if (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES) {
+    //     byd_acc_off_frames++;
+    //   }
+    //   pcm_cruise_check(acc_on || (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES));
+    // }
+
+    // NEW (must match car/byd/carstate.py):
+    // 1) cruise is on if ACC_ON_1 is set OR the ACC is still actively commanding (CMD_REQ_ACTIVE_LOW, byte 4 bit 4, == 0).
+    // 2) the car turns all ACC bits off while the driver presses the gas, so if engaged, stay engaged while the
+    //    gas is pressed and for BYD_GAS_GRACE_FRAMES after release. The brake pedal always cancels immediately.
     if (msg->addr == 0x32EU) {
       bool acc_on = ((msg->data[1] >> 1) & 0x1U) != 0U;
-      if (acc_on) {
-        byd_acc_off_frames = 0U;
-      } else if (brake_pressed) {
-        byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;  // brake = real cancel, no hold
-      } else if (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES) {
-        byd_acc_off_frames++;
+      bool acc_cmd_active = ((msg->data[4] >> 4) & 0x1U) == 0U;
+
+      if (gas_pressed) {
+        byd_frames_since_gas = 0U;
+      } else if (byd_frames_since_gas <= BYD_GAS_GRACE_FRAMES) {
+        byd_frames_since_gas++;
       } else {
-        // hold expired, stay expired
+        // grace expired, stay expired
       }
-      pcm_cruise_check(acc_on || (byd_acc_off_frames <= BYD_ACC_HOLD_FRAMES));
+
+      if (acc_on || acc_cmd_active) {
+        byd_cruise_engaged = true;
+      } else if (brake_pressed) {
+        byd_cruise_engaged = false;
+      } else if (gas_pressed || (byd_frames_since_gas <= BYD_GAS_GRACE_FRAMES)) {
+        // driver is overriding with the gas: keep the previous state
+      } else {
+        byd_cruise_engaged = false;
+      }
+      pcm_cruise_check(byd_cruise_engaged);
     }
   }
 }
@@ -102,7 +133,9 @@ static bool byd_tx_hook(const CANPacket_t *msg) {
 
 static safety_config byd_init(uint16_t param) {
   SAFETY_UNUSED(param);
-  byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;  // no hold active after (re)init
+  // PREVIOUS: byd_acc_off_frames = BYD_ACC_HOLD_FRAMES + 1U;
+  byd_cruise_engaged = false;
+  byd_frames_since_gas = BYD_GAS_GRACE_FRAMES + 1U;  // no gas grace active after (re)init
 
   static const CanMsg BYD_TX_MSGS[] = {
     {0x1E2, 0, 8, .check_relay = true},   // STEERING_MODULE_ADAS (lateral steering command)
